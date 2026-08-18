@@ -6,11 +6,15 @@ import gi
 gi.require_version("Gtk", "3.0")
 from datetime import datetime
 
-from gi.repository import Gtk, Pango
+from gi.repository import GLib, Gtk, Pango
 
 from ks_includes.KlippyGtk import find_widget
 from ks_includes.screen_panel import ScreenPanel
 from ks_includes.widgets.flowboxchild_extended import PrintListItem
+
+# Widgets created per main-loop iteration while populating the file list.
+# Small enough to keep the UI responsive, large enough to limit overhead.
+BATCH_SIZE = 20
 
 
 def format_label(widget):
@@ -41,6 +45,8 @@ class Panel(ScreenPanel):
         self.time_24 = self._config.get_main_config().getboolean("24htime", True)
         self.showing_rename = False
         self.loading = False
+        self.load_gen = 0
+        self.touched_paths = set()
         self.cur_directory = "gcodes"
         self.list_button_size = self._gtk.img_scale * self.bts
 
@@ -504,6 +510,9 @@ class Panel(ScreenPanel):
 
     def load_files(self, result, method, params):
         start = datetime.now()
+        # Invalidate any batches still pending from a previous load
+        self.load_gen += 1
+        gen = self.load_gen
         self.set_loading(True)
         if not result.get("result") or not isinstance(result["result"], dict):
             logging.info(result)
@@ -517,18 +526,73 @@ class Panel(ScreenPanel):
             self.set_loading(False)
             return
 
-        for item in items:
-            fbchild = self.create_item(item)
-            if fbchild is not None:
-                self.flowbox.add(fbchild)
-
+        # Pre-sort so widgets are added in final display order: the first batch
+        # renders the top of the list and later batches only append after it
+        self.presort_items(items)
+        # Sort before adding children so anything landing mid-load
+        # (file callbacks) is placed consistently with the batches
         self.set_sort()
-        self.set_loading(False)
-        elapsed = (datetime.now() - start).total_seconds()
-        logging.info(f"Loaded {total} items in {elapsed:.3f} seconds")
+        self.labels["path"].set_vexpand(False)
+        first_batch = True
+
+        def load_batch():
+            nonlocal first_batch
+            if gen != self.load_gen:
+                # a newer load or refresh owns the flowbox now
+                return GLib.SOURCE_REMOVE
+            batch = items[:BATCH_SIZE]
+            del items[:BATCH_SIZE]
+            for item in batch:
+                fbchild = self.create_item(item)
+                if fbchild is None:
+                    continue
+                if self.normalize_path(fbchild.get_path()) in self.touched_paths:
+                    # a file callback updated or removed this entry mid-load
+                    continue
+                self.flowbox.add(fbchild)
+                fbchild.show_all()
+            if first_batch:
+                first_batch = False
+                elapsed = (datetime.now() - start).total_seconds()
+                logging.debug(f"First batch of {total} items in {elapsed:.3f} seconds")
+            if items:
+                return GLib.SOURCE_CONTINUE
+            self.set_loading(False)
+            elapsed = (datetime.now() - start).total_seconds()
+            logging.info(f"Loaded {total} items in {elapsed:.3f} seconds")
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(load_batch)
+
+    def presort_items(self, items):
+        # Mirrors the flowbox sort functions so batched adds arrive pre-ordered
+        reverse = self.sort_current[1] != 0
+        if self.sort_current[0] == "date":
+            items.sort(key=lambda item: item["modified"], reverse=reverse)
+        elif self.sort_current[0] == "size":
+            items.sort(key=lambda item: item["size"], reverse=reverse)
+        else:
+            items.sort(
+                key=lambda item: (
+                    item["dirname"] if "dirname" in item else os.path.splitext(item["filename"])[0]
+                ).casefold(),
+                reverse=reverse,
+            )
+        items.sort(key=lambda item: "dirname" not in item)  # directories always first
+
+    @staticmethod
+    def normalize_path(path):
+        return path[len("gcodes/") :] if path.startswith("gcodes/") else path
+
+    def note_touched(self, path):
+        # Remember paths changed by file callbacks so an in-flight
+        # batched load does not re-add a stale copy
+        if self.loading:
+            self.touched_paths.add(self.normalize_path(path))
 
     def delete_from_list(self, path):
         logging.info(f"deleting {path}")
+        self.note_touched(path)
         for item in self.flowbox.get_children():
             if item.get_path() in {path, f"gcodes/{path}"}:
                 logging.info("found removing")
@@ -550,6 +614,7 @@ class Panel(ScreenPanel):
             item.update({"path": path, "filename": os.path.split(item["path"])[1]})
         fbchild = self.create_item(item)
         if fbchild:
+            self.note_touched(fbchild.get_path())
             self.flowbox.add(fbchild)
             self.flowbox.invalidate_sort()
             self.flowbox.show_all()
@@ -569,6 +634,9 @@ class Panel(ScreenPanel):
 
     def _refresh_files(self, *args):
         logging.info("Refreshing")
+        # Invalidate in-flight batches before clearing the flowbox
+        self.load_gen += 1
+        self.touched_paths.clear()
         self.set_loading(True)
         for child in self.flowbox.get_children():
             self.flowbox.remove(child)
