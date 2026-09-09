@@ -1,5 +1,6 @@
 import datetime
 import logging
+import os
 
 import gi
 
@@ -56,23 +57,26 @@ class ScreenPanel:
             if callback:
                 callback(None)
             return
-        loc = self._files.get_thumbnail_location(filename, small)
-        if loc is None:
-            if callback:
-                callback(None)
-            return
+        thumbnail = self._files.get_thumbnail_location(filename, small)
         width = width if width is not None else self._gtk.img_width
         height = height if height is not None else self._gtk.img_height
-        if loc[0] == "file":
+        gcodes_path = self._files.gcodes_path
+        if gcodes_path is None:
+            self._gtk.PixbufFromHttpAsync(thumbnail, width, height, callback)
+            return
 
-            def _load():
-                pixbuf = self._gtk.PixbufFromFile(loc[1], width, height)
+        def _load():
+            # Read straight from the gcodes tree when it is on this host,
+            # otherwise fetch through Moonraker
+            local = os.path.join(gcodes_path, thumbnail)
+            if os.path.isfile(local):
+                pixbuf = self._gtk.PixbufFromFile(local, width, height)
                 if callback:
                     GLib.idle_add(callback, pixbuf)
+                return
+            self._gtk.PixbufFromHttpAsync(thumbnail, width, height, callback)
 
-            self._gtk._executor.submit(_load)
-        else:
-            self._gtk.PixbufFromHttpAsync(loc[1], width, height, callback)
+        self._gtk._executor.submit(_load)
 
     def menu_item_clicked(self, widget, item):
         panel_args = {}

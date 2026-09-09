@@ -30,39 +30,26 @@ class KlippyFiles:
         if "error" in result:
             logging.debug(result["error"])
             return
-        if method == "server.files.list":
-            for item in result["result"]:
-                self.files[item["path"]] = item
-                self.request_metadata(item["path"])
-        elif method == "server.files.metadata":
-            for x in result["result"]:
-                if params["filename"] not in self.files:
-                    self.files[params["filename"]] = {}
-                self.files[params["filename"]][x] = result["result"][x]
-            if "path" not in self.files[params["filename"]]:
-                self.files[params["filename"]]["path"] = params["filename"]
-            if "thumbnails" in self.files[params["filename"]]:
-                self.files[params["filename"]]["thumbnails"].sort(
-                    key=lambda y: y["size"], reverse=True
-                )
-                for thumbnail in self.files[params["filename"]]["thumbnails"]:
-                    thumbnail["local"] = False
-                    if self.gcodes_path is not None:
-                        path = os.path.join(
-                            os.path.dirname(os.path.join(self.gcodes_path, params["filename"])),
-                            thumbnail["relative_path"],
-                        )
-                        if os.access(path, os.R_OK):
-                            thumbnail["local"] = True
-                            thumbnail["path"] = path
-                    if thumbnail["local"] is False:
-                        thumbnail["path"] = os.path.join(
-                            os.path.dirname(params["filename"]), thumbnail["relative_path"]
-                        )
+        if method == "server.files.metadata":
+            self.store_metadata(params["filename"], result["result"])
             self._screen.process_update("notify_metadata_update", params)
             self.run_callbacks(
                 "modify_file", {"action": "modify_file", "item": self.files[params["filename"]]}
             )
+
+    def store_metadata(self, filename, metadata):
+        entry = self.files.setdefault(filename, {})
+        entry.update(metadata)
+        entry.setdefault("path", filename)
+        if "thumbnails" in entry:
+            entry["thumbnails"].sort(key=lambda y: y["size"], reverse=True)
+
+    def ingest_directory(self, directory, files):
+        # An extended listing carries each parsed gcode's metadata inline
+        rel_dir = directory[len("gcodes/") :] if directory.startswith("gcodes/") else ""
+        for item in files:
+            if self.is_gcode(item["filename"]) and "slicer" in item:
+                self.store_metadata(os.path.join(rel_dir, item["filename"]), item)
 
     def add_file(self, item):
         if "path" not in item:
@@ -111,11 +98,10 @@ class KlippyFiles:
         return filename in self.files and "slicer" in self.files[filename]
 
     def get_thumbnail_location(self, filename, small=False):
-        if all((small, len(self.files[filename]["thumbnails"]) > 1)):
-            thumb = self.files[filename]["thumbnails"][1]
-        else:
-            thumb = self.files[filename]["thumbnails"][0]
-        return ["file", thumb["path"]] if thumb["local"] else ["http", thumb["path"]]
+        # Path relative to the gcodes root, as Moonraker serves it
+        thumbs = self.files[filename]["thumbnails"]
+        thumb = thumbs[1] if small and len(thumbs) > 1 else thumbs[0]
+        return os.path.join(os.path.dirname(filename), thumb["relative_path"])
 
     def has_thumbnail(self, filename):
         return filename in self.files and "thumbnails" in self.files[filename]
@@ -125,9 +111,6 @@ class KlippyFiles:
             self._screen._ws.api.get_file_metadata(filename, self._callback)
         else:
             logging.info("Not a gcode")
-
-    def refresh_files(self):
-        self._screen._ws.api.get_file_list(self._callback)
 
     def run_callbacks(self, action, item):
         for cb in self.callbacks:
@@ -139,6 +122,3 @@ class KlippyFiles:
             self.request_metadata(path)
             return {}
         return self.files[path]
-
-    def get_dir_info(self, directory):
-        self._screen._ws.api.get_dir_info(self._callback, directory=directory)

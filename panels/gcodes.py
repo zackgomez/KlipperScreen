@@ -519,6 +519,7 @@ class Panel(ScreenPanel):
             self.set_loading(False)
             return
 
+        self._screen.files.ingest_directory(self.cur_directory, result["result"]["files"])
         items = [*result["result"]["dirs"], *result["result"]["files"]]
         total = len(items)
 

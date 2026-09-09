@@ -914,7 +914,6 @@ class KlipperScreen(Gtk.ApplicationWindow):
             logging.debug("Printer not initialized yet")
             self.printer.state = "not ready"
             return
-        self.files.refresh_files()
         self.show_panel("main_menu", remove_all=True, items=self._config.get_menu_items("__main"))
         self.check_active_commands()
 

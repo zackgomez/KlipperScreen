@@ -33,7 +33,7 @@ class MoonrakerApi:
     def get_dir_info(self, callback=None, directory="gcodes", *args):
         logging.debug(f"Sending server.files.get_directory  {directory}")
         return self._ws.send_method(
-            "server.files.get_directory", {"path": directory}, callback, *args
+            "server.files.get_directory", {"path": directory, "extended": True}, callback, *args
         )
 
     def get_file_roots(self, callback=None, *args):
