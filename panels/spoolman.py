@@ -312,8 +312,10 @@ class Panel(ScreenPanel):
         column_spool.set_expand(True)
         column_spool.set_cell_data_func(text_renderer, self._set_cell_spool)
 
-        column_last_used = Gtk.TreeViewColumn(cell_renderer=text_renderer)
-        column_last_used.set_visible(False)
+        last_used_renderer = Gtk.CellRendererText(xalign=1, xpad=2)
+        column_last_used = Gtk.TreeViewColumn(cell_renderer=last_used_renderer)
+        column_last_used.set_cell_data_func(last_used_renderer, self._set_cell_last_used)
+        column_last_used.set_visible(not self._screen.vertical_mode)
         column_last_used.set_sort_column_id(1)
 
         edit_renderer = Gtk.CellRendererPixbuf(xpad=8, ypad=8)
@@ -404,6 +406,13 @@ class Panel(ScreenPanel):
         self._set_cell_background(cell, spool)
         cell.set_property("markup", self._get_filament_formated(spool))
 
+    def _set_cell_last_used(self, column, cell, model, it, data):
+        spool = model.get_value(it, 0)
+        if not spool:
+            return
+        self._set_cell_background(cell, spool)
+        cell.set_property("markup", f"<small>{self._format_last_used(spool.last_used)}</small>")
+
     def _set_cell_edit(self, column, cell, model, it, data):
         spool = model.get_value(it, 0)
         if not spool:
@@ -417,6 +426,16 @@ class Panel(ScreenPanel):
             return
         self._set_cell_background(cell, spool)
         cell.set_property("active", spool.id == self.active_spool_id)
+
+    @staticmethod
+    def _format_last_used(last_used):
+        if not last_used:
+            return ""
+        last_used = last_used.astimezone()
+        # A day and month alone would be ambiguous after a year
+        if (datetime.now().astimezone() - last_used).days >= 360:
+            return f"{last_used.year}"
+        return f"{last_used:%b} {last_used.day}"
 
     def _get_filament_formated(self, spool: SpoolmanSpool):
         name = GLib.markup_escape_text(spool.short_name)
