@@ -1,6 +1,7 @@
 import logging
 import os.path
 import pathlib
+import re
 
 import gi
 
@@ -119,6 +120,24 @@ class SpoolmanSpool(GObject.GObject):
         return " - ".join(parts) if parts else self.filament.name
 
     @property
+    def vendor_name(self):
+        return getattr(self.filament.vendor, "name", None) or ""
+
+    @property
+    def material(self):
+        return getattr(self.filament, "material", None) or ""
+
+    @property
+    def short_name(self):
+        """Filament name without the vendor, trademarked product line and material"""
+        name = getattr(self.filament, "name", None) or ""
+        if self.vendor_name and name.lower().startswith(f"{self.vendor_name.lower()} "):
+            name = name[len(self.vendor_name) + 1 :]
+        name = re.sub(r"^\S+[™®]\s+", "", name)
+        name = " ".join(word for word in name.split() if word.lower() != self.material.lower())
+        return name or self.material or self.name
+
+    @property
     def _filament_colors(self):
         return filament_colors_from_dict(vars(self.filament) if self.filament else None)
 
@@ -180,10 +199,6 @@ class Panel(ScreenPanel):
     def __init__(self, screen, title):
         title = title or "Spoolman"
         super().__init__(screen, title)
-        if self._config.get_main_config().getboolean("24htime", True):
-            self.timeFormat = "%Y-%m-%d %H:%M"
-        else:
-            self.timeFormat = "%Y-%m-%d %I:%M %p"
         self.active_spool_id = None
         SpoolmanSpool.theme_path = screen.theme
         GObject.type_register(SpoolmanSpool)
@@ -305,9 +320,7 @@ class Panel(ScreenPanel):
         self._column_edit = Gtk.TreeViewColumn(cell_renderer=edit_renderer)
         self._column_edit.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
         edit_icon_size = self._gtk.img_scale * self.bts * 2
-        self._column_edit.set_fixed_width(
-            max(edit_icon_size + 20, round(self._gtk.font_size * 6.5))
-        )
+        self._column_edit.set_fixed_width(round(edit_icon_size + 20))
         edit_icon = self._gtk.PixbufFromIcon("edit", edit_icon_size, edit_icon_size)
         self._edit_icon = edit_icon
         self._column_edit.set_cell_data_func(edit_renderer, self._set_cell_edit)
@@ -406,28 +419,18 @@ class Panel(ScreenPanel):
         cell.set_property("active", spool.id == self.active_spool_id)
 
     def _get_filament_formated(self, spool: SpoolmanSpool):
+        name = GLib.markup_escape_text(spool.short_name)
         if spool.id == self.active_spool_id:
-            result = f"<big><b>{spool.name}</b></big>\n"
-        else:
-            result = f"<big>{spool.name}</big>\n"
-
-        if hasattr(spool, "comment"):
-            result += f"{_('Comment')}:<b> {spool.comment}</b>\n"
-        if spool.last_used:
-            result += f"{_('Used')}:<b> {spool.last_used.astimezone():{self.timeFormat}}</b>\n"
-        price = getattr(spool, "price", None)
-        if price is None and getattr(spool.filament, "price", None) is not None:
-            price = spool.filament.price
-        if price is not None:
-            result += f"{_('Price')}: <b>{float(price):.2f}</b>\n"
-        if hasattr(spool, "remaining_weight"):
-            result += f"{_('Remaining weight')}: <b>{round(spool.remaining_weight, 2)} g</b>\n"
-        if hasattr(spool, "remaining_length"):
-            result += (
-                f"{_('Remaining length')}: <b>{round(spool.remaining_length / 1000, 2)} m</b>\n"
-            )
-
-        return result.strip()
+            name = f"<b>{name}</b>"
+        lines = [f"<big>{name}</big>"]
+        if spool.vendor_name:
+            lines.append(f"<small>{GLib.markup_escape_text(spool.vendor_name)}</small>")
+        weight = getattr(spool, "remaining_weight", None)
+        weight = "" if weight is None else f"<b>{weight:.0f} g</b>"
+        details = f"{GLib.markup_escape_text(spool.material)} {weight}".strip()
+        if details:
+            lines.append(f"<big>{details}</big>")
+        return "\n".join(lines)
 
     def _set_active_spool(self, sender, path):
         model = self._treeview.get_model()
