@@ -15,6 +15,12 @@ from ks_includes.KlippyGtk import find_widget
 from ks_includes.screen_panel import ScreenPanel
 
 
+def set_button_label(button, text):
+    # Gtk.Button.set_label rebuilds the button's child widgets even for identical text.
+    if button.get_label() != text:
+        button.set_label(text)
+
+
 class Panel(ScreenPanel):
     def __init__(self, screen, title):
         title = title or _("Job Status")
@@ -562,9 +568,9 @@ class Panel(ScreenPanel):
                     digits=0,
                 )
                 if x in self.buttons["extruder"]:
-                    self.buttons["extruder"][x].set_label(self.labels[x].get_text())
+                    set_button_label(self.buttons["extruder"][x], self.labels[x].get_text())
                 elif x in self.buttons["heater"]:
-                    self.buttons["heater"][x].set_label(self.labels[x].get_text())
+                    set_button_label(self.buttons["heater"][x], self.labels[x].get_text())
 
         if "display_status" in data and "message" in data["display_status"]:
             if data["display_status"]["message"]:
@@ -596,9 +602,10 @@ class Panel(ScreenPanel):
         if "gcode_move" in data:
             if "gcode_position" in data["gcode_move"]:
                 self.pos_z = round(float(data["gcode_move"]["gcode_position"][2]), 2)
-                self.buttons["z"].set_label(
+                set_button_label(
+                    self.buttons["z"],
                     f"Z: {self.pos_z:6.2f}{f'/{self.oheight}' if self.oheight > 0 else ''} "
-                    f"{f'{self.mm}' if self._screen.width > 500 else ''}"
+                    f"{f'{self.mm}' if self._screen.width > 500 else ''}",
                 )
             if "extrude_factor" in data["gcode_move"]:
                 self.extrusion = round(float(data["gcode_move"]["extrude_factor"]) * 100)
@@ -617,7 +624,7 @@ class Panel(ScreenPanel):
                 self.labels["req_speed"].set_label(
                     f"{self.speed}% {self.vel:3.0f}/{self.req_speed:3.0f} {mms_unit}"
                 )
-                self.buttons["speed"].set_label(self.labels["req_speed"].get_label())
+                set_button_label(self.buttons["speed"], self.labels["req_speed"].get_label())
             if "homing_origin" in data["gcode_move"]:
                 self.zoffset = float(data["gcode_move"]["homing_origin"][2])
                 self.labels["zoffset"].set_label(f"{self.zoffset:.3f} {self.mm}")
@@ -650,7 +657,7 @@ class Panel(ScreenPanel):
                 self.labels["req_speed"].set_label(
                     f"{self.speed}% {self.vel:3.0f}/{self.req_speed:3.0f} {mms_unit}"
                 )
-                self.buttons["speed"].set_label(self.labels["req_speed"].get_label())
+                set_button_label(self.buttons["speed"], self.labels["req_speed"].get_label())
             if "live_extruder_velocity" in data["motion_report"]:
                 self.flowstore.append(
                     self.fila_section * float(data["motion_report"]["live_extruder_velocity"])
@@ -660,7 +667,7 @@ class Panel(ScreenPanel):
             self.fans[fan]["speed"] = f"{self._printer.get_fan_speed(fan) * 100:3.0f}%"
             fan_label += f" {self.fans[fan]['name']}{self.fans[fan]['speed']}"
         if fan_label:
-            self.buttons["fan"].set_label(fan_label[:12])
+            set_button_label(self.buttons["fan"], fan_label[:12])
         if "print_stats" in data:
             if "state" in data["print_stats"]:
                 self.set_state(
@@ -702,7 +709,9 @@ class Panel(ScreenPanel):
         self.flowrate = median(self.flowstore)
         self.flowstore = []
         self.labels["flowrate"].set_label(f"{self.flowrate:.1f} {self.mms3}")
-        self.buttons["extrusion"].set_label(f"{self.extrusion:3}% {self.flowrate:5.1f} {self.mms3}")
+        set_button_label(
+            self.buttons["extrusion"], f"{self.extrusion:3}% {self.flowrate:5.1f} {self.mms3}"
+        )
         return True
 
     def update_time_left(self):
@@ -720,7 +729,7 @@ class Panel(ScreenPanel):
         )
 
         elapsed_label = f"{self.labels['elapsed'].get_text()}  {self.labels['duration'].get_text()}"
-        self.buttons["elapsed"].set_label(elapsed_label)
+        set_button_label(self.buttons["elapsed"], elapsed_label)
         find_widget(self.buttons["elapsed"], Gtk.Label).set_ellipsize(Pango.EllipsizeMode.END)
 
         last_time = self.file_metadata["last_time"] if "last_time" in self.file_metadata else 0
@@ -770,7 +779,7 @@ class Panel(ScreenPanel):
             remaining_label = (
                 f"{self.labels['left'].get_text()}  {self.labels['time_left'].get_text()}"
             )
-            self.buttons["left"].set_label(remaining_label)
+            set_button_label(self.buttons["left"], remaining_label)
             find_widget(self.buttons["left"], Gtk.Label).set_ellipsize(Pango.EllipsizeMode.END)
         self.update_progress(progress)
 
